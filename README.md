@@ -1,73 +1,75 @@
 # Scientific Foundation Model Lab
 
-> **Goal:** become an AI Research Engineer who can **read, reproduce, and improve**
-> Scientific Foundation Models — not "learn AI". The test: given any new molecular
-> dataset or model repo, I can train a baseline, pick the right representation, run a
-> foundation model, add a small improvement, and **know whether it actually helped.**
+A **step-by-step ML teaching *and* training tool** — you click through a real machine-
+learning pipeline one stage at a time, every step explains itself and is tunable, and it
+**actually trains models on real data** (not a slideshow).
 
-The hands-on / capability arm of **scifm**. (`../scifm-01-registry/` = the "does it
-actually run" registry/ledger; this lab = "can I build / modify it".) One family,
-**one shared flow-battery electrolyte dataset** (Week 11 — the scifm moat thesis).
-Not a separate lab.
+First task (M1): predict a molecule's **water solubility** (`logS`) from its structure.
 
-## Why this lab (one artifact, five payoffs)
+- **Dual-use**: ① teaching (each step explains what/why + the risks, in plain language);
+  ② a real tool (really trains, keeps a run history, lets you pick the best model).
+- Part of the **scifm** series — the hands-on / capability arm of the Science FM Atlas.
+  Long-term aim: bring this muscle to **flow-battery electrolyte** R&D.
 
-This is **first a self-learning project**, and every milestone is structured so the
-**same artifact** serves all five — no tradeoff between them:
+## Run it
 
-1. **Learn** — you write the core code by hand; you understand every moving part.
-2. **Capability** — real model train/design/reproduce muscle (the current gap).
-3. **Experience** — a real repo with runs, results, and decisions.
-4. **Showcase** — something to put on GitHub / LinkedIn / the site.
-5. **Product** — each piece has a hook into ChemGraph / flow-battery screening.
-
-**Per-experiment convention (every `NNN_*/` folder carries all three):**
-- `NOTES.md` — the **principle / 原理**: what each step is and *why* (write/read this first).
-- `results.md` — the **evidence**: numbers, what worked, what failed, did it beat baseline.
-- a **product hook** — one line in NOTES on how it feeds ChemGraph / flow-battery.
-
-Mentor does setup + spec + review; **you write the learning-critical code.** Every step
-gets explained as we go — understanding > velocity.
-
-## The loop
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # CPU build
+streamlit run experiments/001_esol_mlp/app.py                        # opens http://localhost:8501
 ```
-public molecular data → baseline → graph model → 3D model
-→ foundation-model inference → one small improvement → technical note
+(Datasets are committed under `data/`, so it runs out of the box.)
+
+## The wizard (7 steps, you click through)
+
+`🎯 开始 → ① 加载数据 → ② EDA → ③ 特征工程(选 X 列) → ④ 建模训练 → ⑤ 评估 → ⑥ 变量&模型选择 → ⑦ 总结`
+
+Each step: a one-line "what this does", the relevant **controls** (adjust → re-run), the
+**output of that step**, and a **risk/考量** note. Choices flow forward (e.g. EDA's
+correlation ranking pre-selects which columns become X).
+
+- **① 加载数据** — pick a dataset, see rows/cols, which column is **Y**, each column's role, source brief.
+- **② EDA** — target distribution; per-column distribution + skew; **each column's correlation with Y** (→ suggests X).
+- **③ 特征工程** — choose feature source + **tick exactly which columns are X** (corr + RandomForest-importance shown as guidance); train/val/test split; standardize + clip.
+- **④ 建模** — a PyTorch MLP (architecture/lr/layers tunable); **live train-vs-val loss curve** (see overfitting happen).
+- **⑤ 评估** — predicted-vs-true on the held-out test set; RMSE/MAE vs a predict-mean baseline.
+- **⑥ 变量 & 模型选择** — RF feature importances; a **run-history table** of every version you trained + "auto-pick best".
+- **⑦ 总结** — plain-language recap. (`📖 术语` expander explains FM-era terms.)
+
+## Datasets (switchable in step 1)
+
+| key | dataset | molecules | Y column | source |
+|---|---|---|---|---|
+| `esol` | ESOL / Delaney | 1,128 | `measured log solubility...` | Delaney 2004, via MoleculeNet/DeepChem (small standard benchmark) |
+| `aqsoldb` | AqSolDB | 9,982 | `Solubility` | Sorkun 2019, *Scientific Data* (largest curated aqueous-solubility set) |
+
+Both predict **logS** (log₁₀ solubility, mol/L; more negative = less soluble). Add more in the `DATASETS` dict in `app.py`.
+
+## Design principles (also the template for future projects)
+
+1. **Make every detail visible + adjustable** — if it's not shown in the UI, assume it wasn't done.
+2. **Step-by-step, not auto-run-everything** — you advance manually; each step shows its result before the next.
+3. **Real data, real PyTorch / RandomForest** — no fake numbers.
+4. **Plain language** — minimal jargon; terms pitched to the user's level (solid classical ML; learning the FM era).
+5. **Steps compose** — EDA → feature selection → model → evaluation.
+6. Matplotlib labels stay **English** (no CJK font on the box → 方块); Chinese lives in markdown.
+
+## Files
+
+```
+experiments/001_esol_mlp/
+  app.py         # the Streamlit wizard (the product)
+  pipeline.py    # the real engine: featurize / feature_importance / train_eval
+  baseline.py train.py evaluate.py visualize.py   # standalone CLI versions
+  NOTES.md SPEC.md results.md                       # principle / spec / evidence
+src/datasets/esol.py   # ESOL loader + fixed split
+data/                  # delaney-processed.csv, aqsoldb.csv
+requirements.txt
 ```
 
-## 4-week core (do this first — each is a standalone win)
-- **W1 — `experiments/001_esol_mlp/`** — hand-written ESOL solubility trainer (no HF
-  Trainer / Lightning). Spec: `experiments/001_esol_mlp/SPEC.md`.
-- **W2 — `002_solubility_model_comparison/`** — RF vs MLP(descriptors) vs MLP(fingerprint), with seed variance.
-- **W3 — `003_gnn_esol/`** — first GNN (PyTorch Geometric); graph vs descriptor.
-- **W4 — `004_mace_features/`** — RDKit vs RDKit+MACE features: first real "does the physics feature help?" cycle.
+## Status / next
 
-## +4 optional (W5–8)
-3D conformer pipeline → MACE-MDP inference → Uni-Mol reproduction → a mini technical note.
-W9–12 stretch: QM9, equivariance experiment, the flow-battery candidate dataset, a ChemGraph plugin.
-
-## Three rules baked in (Checker flags — non-negotiable)
-1. **Smoke-test niche repos on Day 1.** Before betting weeks on MACE-MDP (a personal
-   repo), confirm it installs + runs on ONE molecule; fallback = official MACE
-   foundation, or `xtb` for dipole. Don't discover breakage in Week 5.
-2. **Seed variance is law.** Any "X beats Y" = mean±std over **≥3 seeds**; an
-   improvement counts only if it clears the baseline's own variance. No noise-as-result.
-3. **Aim improvements at the wedge.** The "own improvement" targets **solubility /
-   redox potential** (flow-battery figures of merit), not dipole.
-
-## Mentor contract
-Each milestone: mentor writes the spec + acceptance criteria → you build → mentor
-Checker-reviews your code AND your "did it beat baseline" claim. **Pace by milestone,
-not calendar** — a busy week just means the next milestone lands later, not failure.
-
-## Cadence
-~4–5 hrs/week: 90min read · 120min code · 60min write-up. **At least one commit + one
-result note per milestone.** The enemy is thinking a lot and leaving no commit.
-
-## Success criteria (8 weeks)
-1. Take a new molecular dataset → train a baseline yourself.
-2. Judge which of descriptor / fingerprint / GNN / 3D fits the problem.
-3. Run a scientific foundation model end-to-end.
-4. Use a foundation model's output as a feature in your own model.
-5. Write a clear experiment report.
-6. Wire a result into ChemGraph / flow-battery candidate screening.
+- ✅ **M1 done** — solubility MLP wizard, ESOL + AqSolDB, full pipeline visible & tunable.
+- Next ideas: model choice in step 4 (Linear / RandomForest / MLP) to compare; later milestones
+  (GNN, 3D/Uni-Mol, MACE features); eventually retarget to flow-battery electrolyte properties.
