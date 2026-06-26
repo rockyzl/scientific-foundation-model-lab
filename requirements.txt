@@ -1,0 +1,14 @@
+# Scientific Foundation Model Lab — environment
+# Setup:
+#   python3 -m venv .venv && . .venv/bin/activate
+#   pip install -r requirements.txt
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu   # CPU build (do this separately)
+#
+# (torch is installed from the CPU index above, NOT plain `pip install torch`,
+#  which would pull the large CUDA build on this machine.)
+numpy
+pandas
+scikit-learn
+matplotlib
+rdkit
+torch  # installed via the CPU index in the comment above
