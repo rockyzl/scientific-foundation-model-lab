@@ -333,6 +333,10 @@ elif step == 4:
     ss["lr"] = cc[2].select_slider("学习率 lr", [1e-4, 3e-4, 1e-3, 3e-3, 1e-2], value=float(ss.get("lr", 1e-3)),
                                    format_func=lambda v: f"{v:g}")
     ss["patience"] = cc[3].slider("early-stop 耐心", 5, 60, int(ss.get("patience", 30)), 5)
+    ss["max_epochs"] = st.slider("训练上限轮数 (max epochs)", 20, 500, int(ss.get("max_epochs", 300)), 10,
+                                 help="到这个轮数就停(和 early-stop 谁先到先停)。想在曲线压平处就停,设小一点,比如 30。")
+    st.caption("注:模型会自动保存**验证集最低点那一轮**的版本(best checkpoint)—— 所以多跑不会更差,只是更慢;"
+               "想更早停,调小「耐心」或「训练上限」即可。")
 
     X, y, smiles, names = working_set()
     keep_idx = ss.get("keep_idx")
@@ -347,16 +351,19 @@ elif step == 4:
         with st.status("正在训练(真在跑 PyTorch)…", expanded=True) as status:
             bar = st.progress(0.0, text="准备…")
             st.caption("📈 实时 loss 曲线 —— 两条都往下=在学;**val(橙)翘起来 = 过拟合**")
-            live = st.line_chart(pd.DataFrame({"train loss": [], "val loss": []}), height=260)
+            chart_ph = st.empty()
+            _hist = {"train loss": [], "val loss": []}
 
             def _cb(stage, **kw):
                 if stage == "epoch":
                     bar.progress(min(kw["ep"] / kw["total"], 1.0),
                                  text=f"第 {kw['ep']}/{kw['total']} 轮 · train {kw['train']:.3f} · val {kw['val']:.3f}(越小越好)")
-                    live.add_rows(pd.DataFrame({"train loss": [kw["train"]], "val loss": [kw["val"]]}))
+                    _hist["train loss"].append(kw["train"]); _hist["val loss"].append(kw["val"])
+                    if kw["ep"] % 3 == 0 or kw["ep"] == kw["total"]:  # throttle redraws
+                        chart_ph.line_chart(pd.DataFrame(_hist), height=260)
 
             r = P.train_eval(X, y, smiles, keep_idx=keep_idx, test_frac=ss["test_frac"], val_frac=ss["val_frac"],
-                             hidden=ss["hidden"], layers=ss["layers"], lr=ss["lr"], max_epochs=300,
+                             hidden=ss["hidden"], layers=ss["layers"], lr=ss["lr"], max_epochs=ss["max_epochs"],
                              patience=ss["patience"], clip=ss["clip"], progress=_cb)
             bar.progress(1.0, text=f"训练完成,{r['epochs']} 轮后自动停。")
             status.update(label="✅ 训练完成", state="complete", expanded=False)
