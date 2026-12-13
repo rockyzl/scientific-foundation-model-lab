@@ -6,6 +6,7 @@ actually happened.
 """
 from __future__ import annotations
 
+import hashlib
 import pathlib
 import sys
 
@@ -84,6 +85,19 @@ def feature_importance(X, y, seed: int = 0):
     return imp, np.argsort(imp)[::-1]
 
 
+def split_key(dataset, smiles, val_frac, test_frac):
+    """Same ordered rows and fractions imply the same split under the app's fixed seed."""
+    digest = hashlib.sha256("\n".join(smiles).encode()).hexdigest()
+    return (dataset, digest, val_frac, test_frac)
+
+
+def best_validation_run(runs, key):
+    """Return the original history index. Never consult test scores for ranking."""
+    candidates = [(run["validation_rmse"], i) for i, run in enumerate(runs)
+                  if run.get("split") == key and np.isfinite(run.get("validation_rmse", np.nan))]
+    return min(candidates)[1] if candidates else None
+
+
 def train_eval(X, y, smiles, *, keep_idx=None, test_frac=0.1, val_frac=0.1, hidden=256,
                layers=2, lr=1e-3, max_epochs=300, patience=30, clip=True, seed=0, progress=None):
     """Run the real train/val/test pipeline and return everything the app shows."""
@@ -153,6 +167,7 @@ def train_eval(X, y, smiles, *, keep_idx=None, test_frac=0.1, val_frac=0.1, hidd
         "history": {"train": trh, "val": vah},
         "epochs": len(trh),
         "exploded": exploded,
+        "validation_rmse": (float(np.sqrt(best)) if best_state and not exploded else float("nan")),
         "test_rmse": (_rmse(yt, pred) if np.all(np.isfinite(pred)) else float("nan")),
         "test_mae": (_mae(yt, pred) if np.all(np.isfinite(pred)) else float("nan")),
         "baseline_rmse": baseline_rmse,
