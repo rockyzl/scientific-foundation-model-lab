@@ -1,0 +1,23 @@
+{
+  "versions": {
+    "torch": "2.12.1+cpu",
+    "rdkit": "2026.03.3",
+    "numpy": "2.5.0",
+    "pandas": "3.0.3"
+  },
+  "seed": 0,
+  "input_rows": 1128,
+  "train": 902,
+  "validation": 113,
+  "test": 113,
+  "descriptors": 217,
+  "epochs": 57,
+  "mean_guess": -3.031912416851441,
+  "baseline_rmse": 2.192510227559268,
+  "model_rmse": 0.5729083855666949,
+  "baseline_mae": 1.6379330789003788,
+  "model_mae": 0.3986210709770696,
+  "model_closer": 98,
+  "mean_closer": 15,
+  "ties": 0
+}

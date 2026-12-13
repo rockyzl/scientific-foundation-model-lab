@@ -82,10 +82,17 @@ def get_features(which: str, dataset: str):
 
 
 @st.cache_data(show_spinner="计算特征重要性 (RandomForest)…")
-def get_importance(which: str, dataset: str):
-    X, y, _s, names = get_features(which, dataset)
-    imp, order = P.feature_importance(X, y)
-    return imp, order, names
+def training_importance(X, y):
+    return P.feature_importance(X, y)
+
+
+def partition(n):
+    return P.split_indices(n, seed=0, val_frac=ss.get("val_frac", 0.1),
+                           test_frac=ss.get("test_frac", 0.1))
+
+
+def current_split(smiles):
+    return P.split_key(ss["dataset"], smiles, ss.get("val_frac", 0.1), ss.get("test_frac", 0.1))
 
 
 def working_set():
@@ -97,6 +104,9 @@ def working_set():
 
 # ------------------------------- state + header --------------------------------
 ss = st.session_state
+# Keep the selected columns when Streamlit removes the step 3 widget.
+if "xcols" in ss:
+    ss["xcols"] = ss["xcols"]
 ss.setdefault("step", 0)
 ss.setdefault("runs", [])
 ss.setdefault("result", None)
@@ -204,7 +214,10 @@ elif step == 2:
     st.info("**这一步要做什么**:建模前“摸底” —— A 目标分布;B **每列和目标的相关性**(决定选哪些列当 X);"
             "C 看各列自己的分布(偏斜/极端值 → 要不要标准化)。**这里的结论会带到第 3 步、帮你预选 X 列。**")
     Xc, yc, _s, cnames = get_features("csv6", ss["dataset"])
-    edf = pd.DataFrame(Xc, columns=cnames); edf["logS"] = yc
+    tr, _, _ = partition(min(len(yc), ss.get("n_sample", len(yc))))
+    edf = pd.DataFrame(Xc[tr], columns=cnames)
+    edf["logS"] = yc[tr]
+    st.caption(f"本页统计使用 {len(tr)} 条训练记录。调整分组比例后，第 3 步会按新的训练集重新计算选列建议。")
 
     st.markdown("##### A. 目标 logS 的分布")
     c1, c2 = st.columns([1.1, 1])
@@ -281,8 +294,10 @@ elif step == 3:
     st.caption(f"这个基础集共 **{X.shape[1]}** 个特征/column。")
 
     st.markdown("##### 选列依据:相关性 + RF 重要性(两个信号一起看)")
-    _imp2, _, _ = get_importance(ss["which"], ss["dataset"])
-    _corr = [float(np.corrcoef(X[:, i], y)[0, 1]) for i in range(len(names))]
+    tr, va, te = partition(len(y))
+    st.caption("相关性、随机森林重要性与预选变量只使用本次训练集。")
+    _imp2, order = training_importance(X[tr], y[tr])
+    _corr = [float(np.corrcoef(X[tr, i], y[tr])[0, 1]) for i in range(len(names))]
     _guide = (pd.DataFrame({"feature": names, "相关性 corr": np.round(_corr, 3),
                             "RF 重要性": np.round(np.asarray(_imp2, float), 4)})
               .sort_values("RF 重要性", ascending=False).head(15))
@@ -291,14 +306,16 @@ elif step == 3:
                "(相关性只看线性,RF 重要性 = 用一个小模型 RandomForest 抓非线性/交互)")
 
     st.markdown("##### ✅ 勾选作为 X 的列(勾的这些会被真正算出来、喂给模型)")
-    if ss.get("_xsrc") != ss["which"]:  # source changed → reset selection default (EDA drives csv6)
-        if ss["which"] == "csv6" and ss.get("eda_keep"):
-            ss["xcols"] = [c for c in names if c in ss["eda_keep"]]
+    source = (ss["which"], current_split(smiles))
+    if ss.get("_xsrc") != source or "xcols" not in ss:
+        if ss["which"] == "csv6":
+            ss["xcols"] = [c for c, r in zip(names, _corr) if abs(r) >= 0.1] or list(names)
         elif len(names) <= 20:
             ss["xcols"] = list(names)
         else:
-            ss["xcols"] = [names[i] for i in get_importance(ss["which"], ss["dataset"])[1][:15]]
-        ss["_xsrc"] = ss["which"]
+            ss["xcols"] = [names[i] for i in order[:15]]
+        ss["_xsrc"] = source
+        ss.result = None
     bc = st.columns([1, 1, 5])
     if bc[0].button("全选"):
         ss["xcols"] = list(names); st.rerun()
@@ -311,12 +328,11 @@ elif step == 3:
     else:
         st.warning(f"一个都没选 → 暂时用全部 {len(names)} 列。")
 
-    tr, va, te = P.split_indices(len(y), seed=0, val_frac=ss["val_frac"], test_frac=ss["test_frac"])
     a, b, c = st.columns(3)
     a.metric("训练集", len(tr)); b.metric("验证集", len(va)); c.metric("测试集", len(te))
-    f0 = names[0]; col0 = X[:, 0]
+    f0 = names[0]; col0 = X[tr, 0]
     mu, sd = float(col0.mean()), float(col0.std()); sd = sd if sd else 1.0
-    st.caption(f"**标准化**示例:`{f0}` 全体均值≈{mu:.2g}、标准差≈{sd:.2g};第 1 个分子 {f0}={col0[0]:.2g} → "
+    st.caption(f"**标准化**示例:`{f0}` 训练集均值≈{mu:.2g}、标准差≈{sd:.2g};训练集第 1 个分子 {f0}={col0[0]:.2g} → "
                f"({col0[0]:.2g}−{mu:.2g})/{sd:.2g} = {(col0[0]-mu)/sd:+.2f}。让不同量纲可比。")
     st.warning("**Risk**:标准化只能用**训练集**统计(用全量=信息泄漏)。" +
                ("**你关了裁剪 → 下一步训练可能炸。**" if not ss["clip"] else ""))
@@ -370,7 +386,8 @@ elif step == 4:
         r["cfg"] = dict(which=ss["which"], hidden=ss["hidden"], layers=ss["layers"], lr=ss["lr"],
                         clip=ss["clip"], test_frac=ss["test_frac"], val_frac=ss["val_frac"], topk=0)
         ss.result = r
-        ss.runs.append({"特征集": ss["which"], "特征数": r["n_features"], "宽度": ss["hidden"],
+        ss.runs.append({"split": current_split(smiles), "validation_rmse": r["validation_rmse"],
+                        "数据": ss["dataset"], "记录数": len(y), "特征集": ss["which"], "特征数": r["n_features"], "宽度": ss["hidden"],
                         "层数": ss["layers"], "lr": ss["lr"], "裁剪": ss["clip"], "参数量": r["n_params"],
                         "test RMSE": round(r["test_rmse"], 3) if np.isfinite(r["test_rmse"]) else None,
                         "baseline": round(r["baseline_rmse"], 3)})
@@ -428,7 +445,9 @@ elif step == 6:
     st.subheader("⑥ 变量选择 & 模型选择")
     st.info("**这一步要做什么**:① 看哪些特征最重要(变量选择);② 把你跑过的**所有版本**放一起,挑最好的。")
     st.markdown("##### 变量选择:哪些特征最有用")
-    imp, order, names_all = get_importance(ss.get("which", "csv6"), ss["dataset"])
+    X, y, smiles, names_all = working_set()
+    tr, _, _ = partition(len(y))
+    imp, order = training_importance(X[tr], y[tr])
     k = min(15, len(order))
     top = pd.DataFrame({"rank": range(1, k + 1), "feature": [names_all[i] for i in order[:k]],
                         "importance": [round(float(imp[i]), 4) for i in order[:k]]})
@@ -439,20 +458,21 @@ elif step == 6:
 
     st.divider()
     st.markdown("##### 模型选择:对比你跑过的版本(每训练一次就多一行,旧的不会丢)")
-    runs = pd.DataFrame(ss.runs)
-    if len(runs) and runs["test RMSE"].notna().any():
-        best_i = runs.loc[runs["test RMSE"].notna(), "test RMSE"].astype(float).idxmin()
-        st.dataframe(runs.style.apply(
-            lambda row: ["background-color:#d8f5d8" if row.name == best_i else "" for _ in row], axis=1),
-            use_container_width=True)
-        if st.button("🏆 自动选出最佳并说明", type="primary"):
-            b = runs.loc[best_i]
-            st.success(f"**推荐第 {best_i+1} 组**:test RMSE = {b['test RMSE']}(基线 {b['baseline']})。"
-                       f"配置:{b['特征集']}/{b['特征数']} 特征、{b['层数']}×{b['宽度']}、lr={b['lr']}。")
-            st.markdown("**为什么**:它在“没见过的测试集”上误差最低 = 对新分子最准。"
-                        "若两组很接近,优先选**更简单**的(特征/参数更少 → 更快、更不易过拟合)。")
+    key = current_split(smiles)
+    best_i = P.best_validation_run(ss.runs, key)
+    if ss.runs:
+        runs = pd.DataFrame(ss.runs).drop(columns=["split", "test RMSE", "baseline"], errors="ignore")
+        runs.insert(0, "本次划分", [run.get("split") == key for run in ss.runs])
+        runs.index += 1
+        st.dataframe(runs, use_container_width=True)
+    if best_i is not None:
+        if st.button("按验证集误差推荐模型", type="primary"):
+            b = ss.runs[best_i]
+            st.success(f"推荐第 {best_i+1} 组，验证集 RMSE 为 {b['validation_rmse']:.3f}。"
+                       f"配置为 {b['特征集']}，{b['特征数']} 个特征，{b['层数']}×{b['宽度']}，lr={b['lr']}。")
+            st.caption("只比较相同数据和相同划分的有效结果。测试集用于最后评估。")
     else:
-        st.info("还没有结果。回第 4 步多训练几组(改改宽度/层数/lr/特征集),这里就能对比挑选。")
+        st.info("本次数据划分还没有有效的验证集结果。请先在第 4 步训练模型。")
     st.warning("**Risk**:别反复盯着*测试集*调参 —— 那等于把测试集也练了。严格:用验证集调,测试集只看一次。")
     nav()
 
@@ -467,8 +487,8 @@ elif step == 7:
         ratio = r["baseline_rmse"] / r["test_rmse"] if r["test_rmse"] else 0
         st.markdown(
             "- **干了啥**:拿一批分子,教一个小模型“看分子结构,猜它溶不溶于水”。\n"
-            f"- **准不准**:对没见过的分子平均差 **{r['test_rmse']:.2f}**;瞎猜会差 {r['baseline_rmse']:.2f} → "
-            f"好了约 **{ratio:.1f} 倍** {'✅' if beat else ''}。\n"
+            f"- **准不准**:本次测试集 RMSE 为 **{r['test_rmse']:.2f}**;训练集均值基线为 {r['baseline_rmse']:.2f}。"
+            f"基线误差 / 模型误差为 **{ratio:.1f}** {'✅' if beat else ''}。\n"
             "- **踩的坑**:有个分子指标(Ipc)会算出大得离谱的数,一开始把训练搞崩 → “能跑”不等于“算对”。\n"
             "- **下一步**:多跑几次取平均更稳、换更聪明的“分子变数字”方式、以后换更强模型;"
             "最终把目标从“溶不溶于水”换成**你流电电解液真正关心的性质**。\n"
